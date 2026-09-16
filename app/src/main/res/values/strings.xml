@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Betrachter</string>
+
+    <string name="recent_title">Betrachter</string>
+    <string name="recent_empty">Noch keine PDFs geöffnet</string>
+    <string name="recent_open_new">PDF öffnen</string>
+    <string name="recent_permission_expired">Zugriff abgelaufen – bitte erneut auswählen</string>
+    <string name="recent_open_file">Datei öffnen</string>
+    <string name="recent_info">Info</string>
+
+    <string name="viewer_error_open">Diese Datei konnte nicht geöffnet werden.</string>
+    <string name="viewer_error_password">Passwortgeschützte PDFs werden nicht unterstützt.</string>
+    <string name="viewer_back">Zurück</string>
+
+    <string name="info_title">Was diese App bewusst nicht kann</string>
+    <string name="info_body">Betrachter zeigt PDF-Seiten nur als Bild an (Android-eigener PdfRenderer). Das schließt JavaScript, Formulare, eingebettete Dateien und automatische Links strukturell aus – nicht als Einstellung, sondern weil die verwendete Technik das gar nicht ausführen kann. Deshalb gibt es auch keine Textauswahl, Suche oder Formularausfüllung. Die App braucht keine Internet- oder Speicherberechtigung.</string>
+    <string name="info_close">Verstanden</string>
+</resources>
