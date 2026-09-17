@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -36,14 +37,24 @@ class MainActivity : ComponentActivity() {
         requestedUri = uriFromIntent(intent)
     }
 
-    private fun uriFromIntent(intent: Intent?): Uri? = when (intent?.action) {
-        Intent.ACTION_VIEW -> intent.data
-        Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+    private fun uriFromIntent(intent: Intent?): Uri? {
+        val uri = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            else -> null
+        } ?: return null
+
+        // Laut Manifest ist nur content:// vorgesehen (Dokumenten-Picker/Teilen aus anderen Apps).
+        // Andere Schemata (z. B. file://) explizit ablehnen, statt sie ungeprüft weiterzureichen.
+        if (uri.scheme != "content") {
+            Toast.makeText(this, getString(R.string.viewer_unsupported_scheme), Toast.LENGTH_LONG).show()
+            return null
         }
-        else -> null
+        return uri
     }
 }

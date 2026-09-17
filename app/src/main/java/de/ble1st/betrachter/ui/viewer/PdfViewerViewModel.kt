@@ -10,7 +10,9 @@ import androidx.lifecycle.viewModelScope
 import de.ble1st.betrachter.BetrachterApp
 import de.ble1st.betrachter.pdf.PageSize
 import de.ble1st.betrachter.pdf.PdfPageRenderer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,29 +29,66 @@ sealed interface PdfViewerState {
 
 private const val MAX_CACHED_PAGES = 6
 
-class PdfViewerViewModel(application: Application, private val uri: Uri) : AndroidViewModel(application) {
+class PdfViewerViewModel(application: Application, initialUri: Uri) : AndroidViewModel(application) {
     private val app get() = getApplication<BetrachterApp>()
 
     private val _state = MutableStateFlow<PdfViewerState>(PdfViewerState.Loading)
     val state: StateFlow<PdfViewerState> = _state.asStateFlow()
 
+    private var uri: Uri = initialUri
     private var renderer: PdfPageRenderer? = null
     private val pageSizeCache = mutableMapOf<Int, PageSize>()
-    private val bitmapCache = object : LinkedHashMap<Int, Bitmap>(MAX_CACHED_PAGES, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>?): Boolean =
+
+    // Nach (Seitenindex, Zielbreite) geschlüsselt: eine geänderte Zielbreite (Rotation,
+    // Multi-Window-Resize) muss zu einem Cache-Miss und Neu-Rendering führen statt ein Bitmap in
+    // der falschen Größe zurückzugeben.
+    private val bitmapCache = object : LinkedHashMap<Pair<Int, Int>, Bitmap>(MAX_CACHED_PAGES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Int, Int>, Bitmap>?): Boolean =
             size > MAX_CACHED_PAGES
     }
-    private val pendingRenders = mutableMapOf<Int, Deferred<Bitmap>>()
+    private val pendingRenders = mutableMapOf<Pair<Int, Int>, Deferred<Bitmap>>()
     private val cacheMutex = Mutex()
+    private var loadJob: Job? = null
 
     init {
-        viewModelScope.launch {
+        loadDocument(initialUri)
+    }
+
+    /**
+     * Öffnet ein (ggf. neues) Dokument in derselben ViewModel-Instanz. Wird gebraucht, weil bei
+     * bereits offenem Viewer und Empfang eines weiteren Dokuments (onNewIntent) derselbe
+     * NavBackStackEntry und damit dieselbe ViewModel-Instanz wiederverwendet wird – die an die
+     * Factory übergebene Uri würde dabei sonst stillschweigend ignoriert.
+     */
+    fun open(newUri: Uri) {
+        if (newUri == uri) return
+        loadDocument(newUri)
+    }
+
+    private fun loadDocument(targetUri: Uri) {
+        loadJob?.cancel()
+        uri = targetUri
+        _state.value = PdfViewerState.Loading
+
+        loadJob = viewModelScope.launch {
+            // Alte Render-Aufträge/Caches gehören zum vorherigen Dokument und dürfen nicht in das
+            // neue Dokument hineinragen.
+            cacheMutex.withLock {
+                pendingRenders.values.forEach { it.cancel() }
+                pendingRenders.clear()
+                bitmapCache.clear()
+            }
+            pageSizeCache.clear()
+            renderer?.close()
+            renderer = null
             try {
-                val opened = PdfPageRenderer.open(getApplication(), uri)
+                val opened = PdfPageRenderer.open(getApplication(), targetUri)
                 renderer = opened
-                val name = displayNameFor(uri)
-                app.recentFilesStore.record(uri.toString(), name)
+                val name = displayNameFor(targetUri)
+                app.recentFilesStore.record(targetUri.toString(), name)
                 _state.value = PdfViewerState.Ready(opened.pageCount, name)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: SecurityException) {
                 android.util.Log.w("PdfViewerViewModel", "Passwortgeschützt oder Rechteproblem", e)
                 _state.value = PdfViewerState.Error(PASSWORD_ERROR)
@@ -69,18 +108,19 @@ class PdfViewerViewModel(application: Application, private val uri: Uri) : Andro
 
     suspend fun renderedPage(index: Int, targetWidthPx: Int): Bitmap? {
         val currentRenderer = renderer ?: return null
+        val key = index to targetWidthPx
 
-        cacheMutex.withLock { bitmapCache[index] }?.let { return it }
+        cacheMutex.withLock { bitmapCache[key] }?.let { return it }
 
         val deferred = cacheMutex.withLock {
-            pendingRenders.getOrPut(index) {
+            pendingRenders.getOrPut(key) {
                 viewModelScope.async { currentRenderer.renderPage(index, targetWidthPx) }
             }
         }
         val bitmap = deferred.await()
         cacheMutex.withLock {
-            bitmapCache[index] = bitmap
-            pendingRenders.remove(index)
+            bitmapCache[key] = bitmap
+            pendingRenders.remove(key)
         }
         return bitmap
     }

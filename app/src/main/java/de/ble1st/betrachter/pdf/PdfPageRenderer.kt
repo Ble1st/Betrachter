@@ -30,19 +30,35 @@ class PdfPageRenderer private constructor(
 
     suspend fun pageSize(index: Int): PageSize = withContext(Dispatchers.IO) {
         mutex.withLock {
-            renderer.openPage(index).use { page -> PageSize(page.width, page.height) }
+            renderer.openPage(index).use { page ->
+                requirePlausibleSize(page.width, page.height)
+                PageSize(page.width, page.height)
+            }
         }
     }
 
     suspend fun renderPage(index: Int, targetWidthPx: Int): Bitmap = withContext(Dispatchers.IO) {
         mutex.withLock {
             renderer.openPage(index).use { page ->
-                val targetHeightPx = PdfMath.targetHeightPx(page.width, page.height, targetWidthPx)
-                val bitmap = Bitmap.createBitmap(targetWidthPx, targetHeightPx, Bitmap.Config.ARGB_8888)
+                requirePlausibleSize(page.width, page.height)
+                val rawHeightPx = PdfMath.targetHeightPx(page.width, page.height, targetWidthPx)
+                // Kappt die tatsächliche Allokation, damit auch plausible, aber sehr große Seiten
+                // (oder ein extremes Seitenverhältnis) nicht zu einem OutOfMemoryError führen.
+                val (safeWidthPx, safeHeightPx) = PdfMath.clampBitmapSize(targetWidthPx, rawHeightPx)
+                val bitmap = Bitmap.createBitmap(safeWidthPx, safeHeightPx, Bitmap.Config.ARGB_8888)
                 bitmap.eraseColor(Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 bitmap
             }
+        }
+    }
+
+    /** Wirft eine [IOException], wenn PdfRenderer für diese Seite unplausible Maße liefert – so
+     * bricht eine defekte/manipulierte Seite kontrolliert ab statt in einer Exception tief in der
+     * Bitmap-Berechnung oder einer riesigen Allokation zu enden. */
+    private fun requirePlausibleSize(widthPt: Int, heightPt: Int) {
+        if (!PdfMath.isPageSizePlausible(widthPt, heightPt)) {
+            throw IOException("Unplausible Seitengröße: ${widthPt}x${heightPt}pt")
         }
     }
 

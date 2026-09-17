@@ -51,6 +51,10 @@ import de.ble1st.betrachter.pdf.PdfMath
 fun PdfViewerScreen(uri: Uri, onBack: () -> Unit) {
     val application = LocalContext.current.applicationContext as android.app.Application
     val viewModel: PdfViewerViewModel = viewModel(factory = PdfViewerViewModel.Factory(application, uri))
+    // Bei bereits offenem Viewer wird für ein weiteres Dokument (onNewIntent) derselbe
+    // NavBackStackEntry und damit dieselbe ViewModel-Instanz wiederverwendet – die obige Factory-Uri
+    // greift dann nicht mehr. open() erkennt eine geänderte uri und lädt explizit neu.
+    androidx.compose.runtime.LaunchedEffect(uri) { viewModel.open(uri) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showInfo by remember { mutableStateOf(false) }
 
@@ -127,17 +131,34 @@ private fun PdfPages(viewModel: PdfViewerViewModel, pageCount: Int) {
     }
 }
 
+private const val DEFAULT_ASPECT_RATIO = 1f / 1.4142f
+
 @Composable
 private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, targetWidthPx: Int) {
     var size by remember(index) { mutableStateOf<PageSize?>(null) }
     var bitmap by remember(index) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(index) { mutableStateOf(false) }
 
     androidx.compose.runtime.LaunchedEffect(index, targetWidthPx) {
-        size = viewModel.pageSize(index)
-        bitmap = viewModel.renderedPage(index, targetWidthPx)
+        failed = false
+        try {
+            size = viewModel.pageSize(index)
+            bitmap = viewModel.renderedPage(index, targetWidthPx)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Unplausible Seitenmaße oder ein Renderfehler dürfen nur diese eine Seite betreffen,
+            // nicht den gesamten Viewer zum Absturz bringen.
+            android.util.Log.w("PdfViewerScreen", "Seite $index konnte nicht gerendert werden", e)
+            failed = true
+        }
     }
 
-    val ratio = size?.let { it.widthPt.toFloat() / it.heightPt.toFloat() } ?: (1f / 1.4142f)
+    // heightPt ist durch PdfMath/PdfPageRenderer bereits auf > 0 geprüft; die Null-Prüfung hier ist
+    // eine zusätzliche Absicherung gegen Division durch 0, falls sich das je ändert.
+    val ratio = size?.takeIf { it.heightPt > 0 }
+        ?.let { it.widthPt.toFloat() / it.heightPt.toFloat() }
+        ?: DEFAULT_ASPECT_RATIO
 
     Box(
         modifier = Modifier
@@ -146,14 +167,18 @@ private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, targetWidthPx
         contentAlignment = Alignment.Center,
     ) {
         val currentBitmap = bitmap
-        if (currentBitmap != null) {
-            androidx.compose.foundation.Image(
+        when {
+            failed -> Text(
+                text = stringResource(R.string.viewer_page_error),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(16.dp),
+            )
+            currentBitmap != null -> androidx.compose.foundation.Image(
                 bitmap = currentBitmap.asImageBitmap(),
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
             )
-        } else {
-            CircularProgressIndicator()
+            else -> CircularProgressIndicator()
         }
     }
 }

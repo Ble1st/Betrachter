@@ -11,6 +11,8 @@
 
     <string name="viewer_error_open">Diese Datei konnte nicht geöffnet werden.</string>
     <string name="viewer_error_password">Passwortgeschützte PDFs werden nicht unterstützt.</string>
+    <string name="viewer_page_error">Diese Seite konnte nicht angezeigt werden.</string>
+    <string name="viewer_unsupported_scheme">Nicht unterstützte Quelle – nur Dateien aus anderen Apps können geöffnet werden.</string>
     <string name="viewer_back">Zurück</string>
 
     <string name="info_title">Was diese App bewusst nicht kann</string>
