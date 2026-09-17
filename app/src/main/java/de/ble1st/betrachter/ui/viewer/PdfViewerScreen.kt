@@ -2,32 +2,40 @@ package de.ble1st.betrachter.ui.viewer
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,22 +47,26 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.ble1st.betrachter.R
 import de.ble1st.betrachter.pdf.PageSize
 import de.ble1st.betrachter.pdf.PdfMath
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+/** Wartezeit nach dem Ende einer Zoom-Geste, bevor in höherer Auflösung neu gerendert wird. */
+private const val ZOOM_RENDER_DELAY_MS = 300L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PdfViewerScreen(uri: Uri, onBack: () -> Unit) {
     val application = LocalContext.current.applicationContext as android.app.Application
     val viewModel: PdfViewerViewModel = viewModel(factory = PdfViewerViewModel.Factory(application, uri))
-    // Bei bereits offenem Viewer wird für ein weiteres Dokument (onNewIntent) derselbe
-    // NavBackStackEntry und damit dieselbe ViewModel-Instanz wiederverwendet – die obige Factory-Uri
-    // greift dann nicht mehr. open() erkennt eine geänderte uri und lädt explizit neu.
-    androidx.compose.runtime.LaunchedEffect(uri) { viewModel.open(uri) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showInfo by remember { mutableStateOf(false) }
 
@@ -78,15 +90,11 @@ fun PdfViewerScreen(uri: Uri, onBack: () -> Unit) {
         Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
             when (val current = state) {
                 is PdfViewerState.Loading -> CircularProgressIndicator()
-                is PdfViewerState.Error -> Text(
-                    text = if (current.message == PdfViewerViewModel.PASSWORD_ERROR) {
-                        stringResource(R.string.viewer_error_password)
-                    } else {
-                        stringResource(R.string.viewer_error_open)
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(24.dp),
+                is PdfViewerState.PasswordRequired -> PasswordPrompt(
+                    wrongPassword = current.wrongPassword,
+                    onSubmit = viewModel::submitPassword,
                 )
+                is PdfViewerState.Error -> ErrorMessage(current.kind, onRetry = viewModel::retry)
                 is PdfViewerState.Ready -> PdfPages(viewModel, current.pageCount)
             }
         }
@@ -97,19 +105,90 @@ fun PdfViewerScreen(uri: Uri, onBack: () -> Unit) {
     }
 }
 
-@Suppress("DEPRECATION")
+@Composable
+private fun ErrorMessage(kind: ViewerError, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = stringResource(
+                when (kind) {
+                    ViewerError.OPEN -> R.string.viewer_error_open
+                    ViewerError.CRASHED -> R.string.viewer_error_crashed
+                    ViewerError.TOO_LARGE -> R.string.viewer_error_too_large
+                    ViewerError.PASSWORD_UNSUPPORTED -> R.string.viewer_error_password
+                },
+            ),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        if (kind == ViewerError.CRASHED) {
+            TextButton(onClick = onRetry) { Text(stringResource(R.string.viewer_retry)) }
+        }
+    }
+}
+
+@Composable
+private fun PasswordPrompt(wrongPassword: Boolean, onSubmit: (String) -> Unit) {
+    // Bewusst remember statt rememberSaveable: das Passwort soll nicht im gespeicherten
+    // Activity-Zustand landen, der auf den Datenträger geschrieben werden kann.
+    var password by remember { mutableStateOf("") }
+    val submit = { if (password.isNotEmpty()) onSubmit(password) }
+    Column(
+        modifier = Modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(stringResource(R.string.viewer_password_title), style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text(stringResource(R.string.viewer_password_hint)) },
+            singleLine = true,
+            isError = wrongPassword,
+            supportingText = if (wrongPassword) {
+                { Text(stringResource(R.string.viewer_password_wrong)) }
+            } else {
+                null
+            },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+        )
+        Button(onClick = submit, enabled = password.isNotEmpty()) {
+            Text(stringResource(R.string.viewer_password_open))
+        }
+    }
+}
+
 @Composable
 private fun PdfPages(viewModel: PdfViewerViewModel, pageCount: Int) {
-    var scale by remember { mutableStateOf(1f) }
+    var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val transformableState = rememberTransformableState { zoomChange, panChange, _ ->
         scale = PdfMath.clampZoom(scale * zoomChange)
         offset += panChange
     }
 
+    // Während der Geste wird nur die vorhandene Bitmap skaliert; erst wenn der Zoom kurz ruht,
+    // rendern die sichtbaren Seiten in passender Auflösung neu (LaunchedEffect bricht die
+    // Wartezeit bei jeder neuen Zoomstufe ab).
+    var renderZoom by remember { mutableFloatStateOf(1f) }
+    val quantizedZoom = PdfMath.quantizeZoom(scale)
+    LaunchedEffect(quantizedZoom) {
+        delay(ZOOM_RENDER_DELAY_MS)
+        renderZoom = quantizedZoom
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val columnWidthPx = with(density) { maxWidth.roundToPx() }
+        val targetWidthPx = PdfMath.zoomedTargetWidthPx(columnWidthPx, renderZoom)
 
         LazyColumn(
             modifier = Modifier
@@ -122,10 +201,10 @@ private fun PdfPages(viewModel: PdfViewerViewModel, pageCount: Int) {
                 )
                 .transformable(transformableState),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+            contentPadding = PaddingValues(8.dp),
         ) {
             items(pageCount) { index ->
-                PdfPageItem(viewModel = viewModel, index = index, targetWidthPx = columnWidthPx)
+                PdfPageItem(viewModel = viewModel, index = index, targetWidthPx = targetWidthPx)
             }
         }
     }
@@ -136,26 +215,24 @@ private const val DEFAULT_ASPECT_RATIO = 1f / 1.4142f
 @Composable
 private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, targetWidthPx: Int) {
     var size by remember(index) { mutableStateOf<PageSize?>(null) }
+    // Bleibt beim Neurendern in anderer Auflösung stehen, bis die neue Bitmap da ist.
     var bitmap by remember(index) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(index) { mutableStateOf(false) }
 
-    androidx.compose.runtime.LaunchedEffect(index, targetWidthPx) {
+    LaunchedEffect(index, targetWidthPx) {
         failed = false
         try {
             size = viewModel.pageSize(index)
             bitmap = viewModel.renderedPage(index, targetWidthPx)
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Unplausible Seitenmaße oder ein Renderfehler dürfen nur diese eine Seite betreffen,
-            // nicht den gesamten Viewer zum Absturz bringen.
+            // Unplausible Seitenmaße oder ein Renderfehler dürfen nur diese eine Seite betreffen.
             android.util.Log.w("PdfViewerScreen", "Seite $index konnte nicht gerendert werden", e)
             failed = true
         }
     }
 
-    // heightPt ist durch PdfMath/PdfPageRenderer bereits auf > 0 geprüft; die Null-Prüfung hier ist
-    // eine zusätzliche Absicherung gegen Division durch 0, falls sich das je ändert.
     val ratio = size?.takeIf { it.heightPt > 0 }
         ?.let { it.widthPt.toFloat() / it.heightPt.toFloat() }
         ?: DEFAULT_ASPECT_RATIO
@@ -168,12 +245,12 @@ private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, targetWidthPx
     ) {
         val currentBitmap = bitmap
         when {
-            failed -> Text(
+            failed && currentBitmap == null -> Text(
                 text = stringResource(R.string.viewer_page_error),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
-            currentBitmap != null -> androidx.compose.foundation.Image(
+            currentBitmap != null -> Image(
                 bitmap = currentBitmap.asImageBitmap(),
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),

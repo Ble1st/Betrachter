@@ -4,8 +4,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -25,12 +29,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.ble1st.betrachter.R
 import de.ble1st.betrachter.data.RecentFile
@@ -52,8 +57,10 @@ import java.util.Date
 @Composable
 fun RecentFilesScreen(onOpen: (Uri) -> Unit) {
     val viewModel: RecentFilesViewModel = viewModel()
-    val recentFiles by viewModel.recentFiles.collectAsState()
+    val recentFiles by viewModel.recentFiles.collectAsStateWithLifecycle()
+    val historyEnabled by viewModel.historyEnabled.collectAsStateWithLifecycle()
     var showInfo by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val permissionExpiredText = stringResource(R.string.recent_permission_expired)
@@ -75,6 +82,9 @@ fun RecentFilesScreen(onOpen: (Uri) -> Unit) {
             TopAppBar(
                 title = { Text(stringResource(R.string.recent_title)) },
                 actions = {
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
+                    }
                     IconButton(onClick = { showInfo = true }) {
                         Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.recent_info))
                     }
@@ -116,6 +126,15 @@ fun RecentFilesScreen(onOpen: (Uri) -> Unit) {
             if (showInfo) {
                 InfoDialog(onDismiss = { showInfo = false })
             }
+            if (showSettings) {
+                SettingsDialog(
+                    historyEnabled = historyEnabled,
+                    hasHistory = recentFiles.isNotEmpty(),
+                    onHistoryEnabledChange = viewModel::setHistoryEnabled,
+                    onClearHistory = viewModel::clearHistory,
+                    onDismiss = { showSettings = false },
+                )
+            }
         }
     }
 }
@@ -137,6 +156,37 @@ private fun RecentFileRow(entry: RecentFile, onClick: () -> Unit, onDelete: () -
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
+    )
+}
+
+@Composable
+private fun SettingsDialog(
+    historyEnabled: Boolean,
+    hasHistory: Boolean,
+    onHistoryEnabledChange: (Boolean) -> Unit,
+    onClearHistory: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.settings_history), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.settings_history_summary), style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Switch(checked = historyEnabled, onCheckedChange = onHistoryEnabledChange)
+                }
+                TextButton(onClick = onClearHistory, enabled = hasHistory) {
+                    Text(stringResource(R.string.settings_clear_history))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_close)) }
+        },
     )
 }
 

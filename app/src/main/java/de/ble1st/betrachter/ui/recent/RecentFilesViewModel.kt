@@ -1,6 +1,7 @@
 package de.ble1st.betrachter.ui.recent
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +19,9 @@ class RecentFilesViewModel(application: Application) : AndroidViewModel(applicat
 
     val recentFiles: StateFlow<List<RecentFile>> = app.recentFilesStore.recentFiles
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val historyEnabled: StateFlow<Boolean> = app.recentFilesStore.historyEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     private val _permissionExpired = MutableSharedFlow<Unit>()
     val permissionExpired = _permissionExpired.asSharedFlow()
@@ -42,15 +46,36 @@ class RecentFilesViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch { app.recentFilesStore.remove(entry.uri) }
     }
 
+    fun setHistoryEnabled(enabled: Boolean) {
+        viewModelScope.launch { app.recentFilesStore.setHistoryEnabled(enabled) }
+    }
+
+    /** Löscht die Liste und gibt zusätzlich alle dauerhaften Dateifreigaben zurück – sonst könnte
+     * die App die Dateien weiterhin öffnen, obwohl der Verlauf leer aussieht. */
+    fun clearHistory() {
+        viewModelScope.launch {
+            app.recentFilesStore.clear()
+            app.contentResolver.persistedUriPermissions.forEach { permission ->
+                try {
+                    app.contentResolver.releasePersistableUriPermission(
+                        permission.uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                } catch (_: SecurityException) {
+                }
+            }
+        }
+    }
+
     fun onDocumentPicked(uri: Uri, onOpen: (Uri) -> Unit) {
-        try {
-            app.contentResolver.takePersistableUriPermission(
-                uri,
-                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
-        } catch (_: SecurityException) {
-            // Kein dauerhaftes Recht möglich (z. B. manche Provider) – Datei wird trotzdem
-            // für diese Sitzung geöffnet, landet dann aber nicht dauerhaft nutzbar in Recent.
+        // Ohne Verlauf keine dauerhafte Freigabe: die Datei ist dann nur für diese Sitzung lesbar.
+        if (historyEnabled.value) {
+            try {
+                app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // Kein dauerhaftes Recht möglich (z. B. manche Provider) – Datei wird trotzdem
+                // für diese Sitzung geöffnet, landet dann aber nicht dauerhaft nutzbar in Recent.
+            }
         }
         onOpen(uri)
     }

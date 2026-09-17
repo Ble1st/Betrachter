@@ -1,6 +1,7 @@
 package de.ble1st.betrachter.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -12,13 +13,22 @@ private const val MAX_ENTRIES = 20
 
 class RecentFilesStore(private val context: Context) {
     private val recentFilesKey = stringPreferencesKey("recent_files_json")
+    private val historyEnabledKey = booleanPreferencesKey("history_enabled")
 
     val recentFiles: Flow<List<RecentFile>> = context.dataStore.data.map { prefs ->
         RecentFilesCodec.decode(prefs[recentFilesKey].orEmpty())
     }
 
+    val historyEnabled: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[historyEnabledKey] ?: true }
+
+    suspend fun setHistoryEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[historyEnabledKey] = enabled }
+    }
+
+    /** Tut nichts, solange der Verlauf ausgeschaltet ist. */
     suspend fun record(uri: String, displayName: String) {
         context.dataStore.edit { prefs ->
+            if (prefs[historyEnabledKey] == false) return@edit
             val current = RecentFilesCodec.decode(prefs[recentFilesKey].orEmpty())
             val updated = listOf(RecentFile(uri, displayName, System.currentTimeMillis())) +
                 current.filterNot { it.uri == uri }
@@ -31,5 +41,9 @@ class RecentFilesStore(private val context: Context) {
             val current = RecentFilesCodec.decode(prefs[recentFilesKey].orEmpty())
             prefs[recentFilesKey] = RecentFilesCodec.encode(current.filterNot { it.uri == uri })
         }
+    }
+
+    suspend fun clear() {
+        context.dataStore.edit { prefs -> prefs.remove(recentFilesKey) }
     }
 }

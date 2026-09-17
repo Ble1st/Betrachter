@@ -1,6 +1,11 @@
 package de.ble1st.betrachter.pdf
 
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** Reine Rechenlogik ohne Android-Framework-Abhängigkeit, damit sie als JVM-Unit-Test läuft. */
 object PdfMath {
@@ -16,10 +21,19 @@ object PdfMath {
      * ins Unermessliche wachsenden Ziel-Bitmap-Höhe führt. */
     const val MAX_ASPECT_RATIO = 200f
 
-    /** Harte Obergrenze für die tatsächlich allozierte Bitmap-Kantenlänge, unabhängig von der
-     * rechnerisch ermittelten Zielgröße – schützt vor OutOfMemoryError bei technisch validen, aber
-     * extrem großen Seiten. */
-    const val MAX_BITMAP_DIMENSION_PX = 4096
+    /** Obergrenze je Bitmap-Kante: größere Texturen zeichnen viele GPUs nicht mehr. */
+    const val MAX_BITMAP_DIMENSION_PX = 8192
+
+    /** Harte Obergrenze für die Pixelzahl einer gerenderten Seite (≈ 32 MB bei ARGB_8888), auch
+     * beim Zoomen – Vorbild ist die 8,4-MP-Grenze des GrapheneOS-PdfViewers. */
+    const val MAX_BITMAP_PIXELS = 8_000_000L
+
+    const val MIN_ZOOM = 1f
+    const val MAX_ZOOM = 5f
+
+    /** Neu gerendert wird nur in diesen Zoom-Stufen, damit nicht jede Fingerbewegung ein
+     * teures Rendering auslöst. */
+    private const val ZOOM_RENDER_STEP = 0.5f
 
     /** Prüft, ob von [android.graphics.pdf.PdfRenderer] gelieferte Seitenmaße plausibel sind. */
     fun isPageSizePlausible(pageWidthPt: Int, pageHeightPt: Int): Boolean {
@@ -35,18 +49,40 @@ object PdfMath {
         return (pageHeightPt * scale).roundToInt().coerceAtLeast(1)
     }
 
-    /** Begrenzt Breite/Höhe proportional auf [MAX_BITMAP_DIMENSION_PX], damit die tatsächliche
-     * Bitmap-Allokation auch bei plausiblen, aber sehr großen Seiten nicht in einem OOM endet. */
+    /** Begrenzt Breite/Höhe proportional auf [MAX_BITMAP_DIMENSION_PX] je Kante und
+     * [MAX_BITMAP_PIXELS] insgesamt. Abgerundet, damit das Ergebnis die Grenzen sicher einhält. */
     fun clampBitmapSize(widthPx: Int, heightPx: Int): Pair<Int, Int> {
-        val safeWidth = widthPx.coerceAtLeast(1)
-        val safeHeight = heightPx.coerceAtLeast(1)
-        val maxDim = maxOf(safeWidth, safeHeight)
-        if (maxDim <= MAX_BITMAP_DIMENSION_PX) return safeWidth to safeHeight
-        val downscale = MAX_BITMAP_DIMENSION_PX.toFloat() / maxDim
-        val newWidth = (safeWidth * downscale).roundToInt().coerceAtLeast(1)
-        val newHeight = (safeHeight * downscale).roundToInt().coerceAtLeast(1)
-        return newWidth to newHeight
+        val w = widthPx.coerceAtLeast(1).toDouble()
+        val h = heightPx.coerceAtLeast(1).toDouble()
+        val edgeScale = MAX_BITMAP_DIMENSION_PX / max(w, h)
+        val pixelScale = sqrt(MAX_BITMAP_PIXELS / (w * h))
+        val scale = min(edgeScale, pixelScale)
+        if (scale >= 1.0) return w.toInt() to h.toInt()
+        return floor(w * scale).toInt().coerceAtLeast(1) to floor(h * scale).toInt().coerceAtLeast(1)
     }
 
-    fun clampZoom(scale: Float, min: Float = 1f, max: Float = 5f): Float = scale.coerceIn(min, max)
+    /** Endgültige Bitmap-Größe einer Seite für die gewünschte Zielbreite. */
+    fun renderSize(pageWidthPt: Int, pageHeightPt: Int, targetWidthPx: Int): Pair<Int, Int> =
+        clampBitmapSize(targetWidthPx, targetHeightPx(pageWidthPt, pageHeightPt, targetWidthPx))
+
+    /** Prüfung auf der Seite des Render-Prozesses: dort kommen die Maße über IPC herein. Rechnet
+     * in Long, damit ein Überlauf von Breite × Höhe die Grenze nicht umgeht. */
+    fun isRenderSizeAllowed(widthPx: Int, heightPx: Int): Boolean =
+        widthPx in 1..MAX_BITMAP_DIMENSION_PX &&
+            heightPx in 1..MAX_BITMAP_DIMENSION_PX &&
+            widthPx.toLong() * heightPx.toLong() <= MAX_BITMAP_PIXELS
+
+    fun clampZoom(scale: Float, min: Float = MIN_ZOOM, max: Float = MAX_ZOOM): Float = scale.coerceIn(min, max)
+
+    /** Rundet den Zoom auf die nächsthöhere Render-Stufe (1, 1,5, 2 …), damit die neu gerenderte
+     * Seite nie schärfer angezeigt wird als gerendert. Die kleine Toleranz verhindert, dass
+     * Rundungsrauschen knapp über einer Stufe ein unnötiges Rendering auslöst. */
+    fun quantizeZoom(scale: Float): Float {
+        val clamped = clampZoom(scale)
+        val stepped = ceil((clamped - 0.01f) / ZOOM_RENDER_STEP) * ZOOM_RENDER_STEP
+        return stepped.coerceIn(MIN_ZOOM, MAX_ZOOM)
+    }
+
+    fun zoomedTargetWidthPx(baseWidthPx: Int, zoom: Float): Int =
+        (baseWidthPx.coerceAtLeast(1) * zoom.coerceAtLeast(MIN_ZOOM)).roundToInt().coerceAtLeast(1)
 }
