@@ -14,6 +14,7 @@ object RecentFilesCodec {
                     put("uri", file.uri)
                     put("displayName", file.displayName)
                     put("lastOpenedMillis", file.lastOpenedMillis)
+                    put("lastViewedPage", file.lastViewedPage)
                 },
             )
         }
@@ -30,6 +31,7 @@ object RecentFilesCodec {
                     uri = obj.getString("uri"),
                     displayName = obj.getString("displayName"),
                     lastOpenedMillis = obj.getLong("lastOpenedMillis"),
+                    lastViewedPage = obj.optInt("lastViewedPage", 0),
                 )
             }
         }.getOrDefault(emptyList())

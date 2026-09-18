@@ -24,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -33,7 +34,7 @@ sealed interface PdfViewerState {
     data object Loading : PdfViewerState
     data class PasswordRequired(val wrongPassword: Boolean) : PdfViewerState
     data class Error(val kind: ViewerError) : PdfViewerState
-    data class Ready(val pageCount: Int, val displayName: String) : PdfViewerState
+    data class Ready(val pageCount: Int, val displayName: String, val lastViewedPage: Int = 0) : PdfViewerState
 }
 
 /** Alle Zugriffe auf Caches und [document] laufen auf dem Main-Thread (viewModelScope und
@@ -63,6 +64,12 @@ class PdfViewerViewModel(application: Application, private val uri: Uri) : Andro
     fun retry() = load(password = null)
 
     fun submitPassword(password: String) = load(password)
+    
+    fun saveLastViewedPage(page: Int) {
+        viewModelScope.launch {
+            app.recentFilesStore.updateLastViewedPage(uri.toString(), page)
+        }
+    }
 
     private fun load(password: String?) {
         loadJob?.cancel()
@@ -77,8 +84,12 @@ class PdfViewerViewModel(application: Application, private val uri: Uri) : Andro
                 }
                 document = opened
                 val name = withContext(Dispatchers.IO) { displayNameFor(uri) }
+                
+                val currentFiles = app.recentFilesStore.recentFiles.first()
+                val lastViewedPage = currentFiles.find { it.uri == uri.toString() }?.lastViewedPage ?: 0
+                
                 app.recentFilesStore.record(uri.toString(), name)
-                _state.value = PdfViewerState.Ready(opened.pageCount, name)
+                _state.value = PdfViewerState.Ready(opened.pageCount, name, lastViewedPage)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PdfPasswordRequiredException) {

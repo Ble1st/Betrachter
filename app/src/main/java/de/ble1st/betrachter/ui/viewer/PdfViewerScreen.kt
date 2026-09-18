@@ -2,7 +2,12 @@ package de.ble1st.betrachter.ui.viewer
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +19,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -29,6 +37,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -38,12 +48,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -58,8 +73,10 @@ import de.ble1st.betrachter.pdf.PageSize
 import de.ble1st.betrachter.pdf.PdfMath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
-/** Wartezeit nach dem Ende einer Zoom-Geste, bevor in höherer Auflösung neu gerendert wird. */
 private const val ZOOM_RENDER_DELAY_MS = 300L
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,21 +87,33 @@ fun PdfViewerScreen(uri: Uri, onBack: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showInfo by remember { mutableStateOf(false) }
 
+    var isDarkMode by remember { mutableStateOf(false) }
+    var immersiveMode by remember { mutableStateOf(false) }
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text((state as? PdfViewerState.Ready)?.displayName.orEmpty()) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.viewer_back))
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showInfo = true }) {
-                        Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.recent_info))
-                    }
-                },
-            )
+            AnimatedVisibility(
+                visible = !immersiveMode,
+                enter = slideInVertically(initialOffsetY = { -it }),
+                exit = slideOutVertically(targetOffsetY = { -it })
+            ) {
+                TopAppBar(
+                    title = { Text((state as? PdfViewerState.Ready)?.displayName.orEmpty()) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.viewer_back))
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { isDarkMode = !isDarkMode }) {
+                            Text(if (isDarkMode) "☀️" else "🌙")
+                        }
+                        IconButton(onClick = { showInfo = true }) {
+                            Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.recent_info))
+                        }
+                    },
+                )
+            }
         },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -95,7 +124,14 @@ fun PdfViewerScreen(uri: Uri, onBack: () -> Unit) {
                     onSubmit = viewModel::submitPassword,
                 )
                 is PdfViewerState.Error -> ErrorMessage(current.kind, onRetry = viewModel::retry)
-                is PdfViewerState.Ready -> PdfPages(viewModel, current.pageCount)
+                is PdfViewerState.Ready -> PdfPages(
+                    viewModel = viewModel,
+                    pageCount = current.pageCount,
+                    lastViewedPage = current.lastViewedPage,
+                    isDarkMode = isDarkMode,
+                    immersiveMode = immersiveMode,
+                    onToggleImmersive = { immersiveMode = !immersiveMode }
+                )
             }
         }
     }
@@ -131,8 +167,6 @@ private fun ErrorMessage(kind: ViewerError, onRetry: () -> Unit) {
 
 @Composable
 private fun PasswordPrompt(wrongPassword: Boolean, onSubmit: (String) -> Unit) {
-    // Bewusst remember statt rememberSaveable: das Passwort soll nicht im gespeicherten
-    // Activity-Zustand landen, der auf den Datenträger geschrieben werden kann.
     var password by remember { mutableStateOf("") }
     val submit = { if (password.isNotEmpty()) onSubmit(password) }
     Column(
@@ -167,7 +201,31 @@ private fun PasswordPrompt(wrongPassword: Boolean, onSubmit: (String) -> Unit) {
 }
 
 @Composable
-private fun PdfPages(viewModel: PdfViewerViewModel, pageCount: Int) {
+private fun PdfPages(
+    viewModel: PdfViewerViewModel, 
+    pageCount: Int, 
+    lastViewedPage: Int,
+    isDarkMode: Boolean,
+    immersiveMode: Boolean,
+    onToggleImmersive: () -> Unit
+) {
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = lastViewedPage)
+    val coroutineScope = rememberCoroutineScope()
+    
+    LaunchedEffect(lastViewedPage) {
+        if (listState.firstVisibleItemIndex != lastViewedPage) {
+            listState.scrollToItem(lastViewedPage)
+        }
+    }
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { page ->
+                viewModel.saveLastViewedPage(page)
+            }
+    }
+
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val transformableState = rememberTransformableState { zoomChange, panChange, _ ->
@@ -175,9 +233,6 @@ private fun PdfPages(viewModel: PdfViewerViewModel, pageCount: Int) {
         offset += panChange
     }
 
-    // Während der Geste wird nur die vorhandene Bitmap skaliert; erst wenn der Zoom kurz ruht,
-    // rendern die sichtbaren Seiten in passender Auflösung neu (LaunchedEffect bricht die
-    // Wartezeit bei jeder neuen Zoomstufe ab).
     var renderZoom by remember { mutableFloatStateOf(1f) }
     val quantizedZoom = PdfMath.quantizeZoom(scale)
     LaunchedEffect(quantizedZoom) {
@@ -191,8 +246,22 @@ private fun PdfPages(viewModel: PdfViewerViewModel, pageCount: Int) {
         val targetWidthPx = PdfMath.zoomedTargetWidthPx(columnWidthPx, renderZoom)
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { onToggleImmersive() },
+                        onDoubleTap = { tapOffset ->
+                            if (scale > 1f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2f
+                            }
+                        }
+                    )
+                }
                 .graphicsLayer(
                     scaleX = scale,
                     scaleY = scale,
@@ -204,7 +273,40 @@ private fun PdfPages(viewModel: PdfViewerViewModel, pageCount: Int) {
             contentPadding = PaddingValues(8.dp),
         ) {
             items(pageCount) { index ->
-                PdfPageItem(viewModel = viewModel, index = index, targetWidthPx = targetWidthPx)
+                PdfPageItem(viewModel = viewModel, index = index, targetWidthPx = targetWidthPx, isDarkMode = isDarkMode)
+            }
+        }
+        
+        var showScrubber by remember { mutableStateOf(false) }
+        
+        AnimatedVisibility(
+            visible = !immersiveMode,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+                shadowElevation = 4.dp
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (showScrubber && pageCount > 1) {
+                        Slider(
+                            value = listState.firstVisibleItemIndex.toFloat(),
+                            onValueChange = { 
+                                coroutineScope.launch { listState.scrollToItem(it.roundToInt()) } 
+                            },
+                            valueRange = 0f..maxOf(0f, (pageCount - 1).toFloat()),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).width(200.dp)
+                        )
+                    }
+                    Text(
+                        text = "${listState.firstVisibleItemIndex + 1} / $pageCount",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier
+                            .clickable { showScrubber = !showScrubber }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
             }
         }
     }
@@ -213,9 +315,8 @@ private fun PdfPages(viewModel: PdfViewerViewModel, pageCount: Int) {
 private const val DEFAULT_ASPECT_RATIO = 1f / 1.4142f
 
 @Composable
-private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, targetWidthPx: Int) {
+private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, targetWidthPx: Int, isDarkMode: Boolean) {
     var size by remember(index) { mutableStateOf<PageSize?>(null) }
-    // Bleibt beim Neurendern in anderer Auflösung stehen, bis die neue Bitmap da ist.
     var bitmap by remember(index) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(index) { mutableStateOf(false) }
 
@@ -227,7 +328,6 @@ private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, targetWidthPx
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Unplausible Seitenmaße oder ein Renderfehler dürfen nur diese eine Seite betreffen.
             android.util.Log.w("PdfViewerScreen", "Seite $index konnte nicht gerendert werden", e)
             failed = true
         }
@@ -250,11 +350,26 @@ private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, targetWidthPx
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
-            currentBitmap != null -> Image(
-                bitmap = currentBitmap.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-            )
+            currentBitmap != null -> {
+                val filter = remember(isDarkMode) {
+                    if (isDarkMode) {
+                        ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+                            -1f, 0f, 0f, 0f, 255f,
+                            0f, -1f, 0f, 0f, 255f,
+                            0f, 0f, -1f, 0f, 255f,
+                            0f, 0f, 0f, 1f, 0f
+                        )))
+                    } else {
+                        null
+                    }
+                }
+                Image(
+                    bitmap = currentBitmap.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    colorFilter = filter
+                )
+            }
             else -> CircularProgressIndicator()
         }
     }

@@ -30,11 +30,22 @@ class RecentFilesStore(private val context: Context) {
         context.dataStore.edit { prefs ->
             if (prefs[historyEnabledKey] == false) return@edit
             val current = RecentFilesCodec.decode(prefs[recentFilesKey].orEmpty())
-            val updated = listOf(RecentFile(uri, displayName, System.currentTimeMillis())) +
+            val existing = current.find { it.uri == uri }
+            val updated = listOf(RecentFile(uri, displayName, System.currentTimeMillis(), existing?.lastViewedPage ?: 0)) +
                 current.filterNot { it.uri == uri }
             prefs[recentFilesKey] = RecentFilesCodec.encode(updated.take(MAX_ENTRIES))
         }
     }
+
+    suspend fun updateLastViewedPage(uri: String, page: Int) {
+        context.dataStore.edit { prefs ->
+            if (prefs[historyEnabledKey] == false) return@edit
+            val current = RecentFilesCodec.decode(prefs[recentFilesKey].orEmpty())
+            val updated = current.map { if (it.uri == uri) it.copy(lastViewedPage = page) else it }
+            prefs[recentFilesKey] = RecentFilesCodec.encode(updated)
+        }
+    }
+
 
     suspend fun remove(uri: String) {
         context.dataStore.edit { prefs ->

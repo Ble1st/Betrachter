@@ -12,6 +12,8 @@ import androidx.activity.enableEdgeToEdge
 import de.ble1st.betrachter.ui.theme.BetrachterTheme
 import de.ble1st.betrachter.ui.viewer.PdfViewerScreen
 
+import android.view.WindowManager
+
 /**
  * Zeigt genau ein Dokument. Per `documentLaunchMode="always"` (wie der GrapheneOS-PdfViewer)
  * bekommt jedes geöffnete Dokument eine eigene Activity-Instanz in einer eigenen Aufgabe. Damit
@@ -21,6 +23,7 @@ import de.ble1st.betrachter.ui.viewer.PdfViewerScreen
 class ViewerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         val uri = uriFromIntent(intent)
         if (uri == null) {
             finish()

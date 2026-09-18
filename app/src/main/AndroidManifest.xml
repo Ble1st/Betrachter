@@ -16,6 +16,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:memtagMode="async"
+        android:gwpAsanMode="always"
         android:supportsRtl="true"
         android:theme="@style/Theme.Betrachter"
         tools:targetApi="31">
