@@ -1,8 +1,8 @@
 <resources>
-    <!-- Reines Fenster-/Statusleisten-Theme für die Zeit, bevor Compose zeichnet – die eigentliche
-         UI läuft komplett über Compose Material 3 (siehe ui/theme/Theme.kt). -->
+    <!-- Reines Fenster-Theme für die Zeit, bevor Compose zeichnet – die eigentliche UI läuft komplett
+         über Compose Material 3 (siehe ui/theme/Theme.kt). Keine statusBarColor: ab Android 15 zeichnet
+         die App randlos (enableEdgeToEdge), die Farbe wäre wirkungslos. -->
     <style name="Theme.Betrachter" parent="Theme.Material3Expressive.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/surface_light</item>
-        <item name="android:statusBarColor">@color/surface_light</item>
     </style>
 </resources>

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -43,12 +45,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.ble1st.betrachter.R
 import de.ble1st.betrachter.data.RecentFile
+import de.ble1st.betrachter.ui.theme.BetrachterTheme
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -109,8 +114,13 @@ fun RecentFilesScreen(onOpen: (Uri) -> Unit) {
                     )
                 }
             } else {
+                // Auf Tablets/Foldables (ab targetSdk 36 immer im Vollbild) würde eine Zeile sonst über
+                // die ganze Breite laufen – Liste mittig auf eine gut lesbare Breite begrenzen.
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = MAX_CONTENT_WIDTH)
+                        .align(Alignment.TopCenter),
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
                     items(recentFiles, key = { it.uri }) { entry ->
@@ -150,12 +160,12 @@ private fun RecentFileRow(entry: RecentFile, onClick: () -> Unit, onDelete: () -
         leadingContent = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null) },
         trailingContent = {
             IconButton(onClick = onDelete) {
-                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.recent_open_file))
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.recent_remove))
             }
         },
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(onClickLabel = stringResource(R.string.recent_open_action), onClick = onClick),
     )
 }
 
@@ -172,12 +182,20 @@ private fun SettingsDialog(
         title = { Text(stringResource(R.string.settings_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // Ganze Zeile schaltbar und als ein Schalter vorgelesen, nicht nur der kleine Switch.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.toggleable(
+                        value = historyEnabled,
+                        role = Role.Switch,
+                        onValueChange = onHistoryEnabledChange,
+                    ),
+                ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(stringResource(R.string.settings_history), style = MaterialTheme.typography.bodyLarge)
                         Text(stringResource(R.string.settings_history_summary), style = MaterialTheme.typography.bodyMedium)
                     }
-                    Switch(checked = historyEnabled, onCheckedChange = onHistoryEnabledChange)
+                    Switch(checked = historyEnabled, onCheckedChange = null)
                 }
                 TextButton(onClick = onClearHistory, enabled = hasHistory) {
                     Text(stringResource(R.string.settings_clear_history))
@@ -200,4 +218,26 @@ private fun InfoDialog(onDismiss: () -> Unit) {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.info_close)) }
         },
     )
+}
+
+private val MAX_CONTENT_WIDTH = 840.dp
+
+@Preview(showBackground = true)
+@Composable
+private fun RecentFileRowPreview() {
+    BetrachterTheme(dynamicColor = false) {
+        RecentFileRow(
+            entry = RecentFile(uri = "content://beispiel/1", displayName = "Rechnung_2026-09.pdf", lastOpenedMillis = 1_790_000_000_000L),
+            onClick = {},
+            onDelete = {},
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun SettingsDialogPreview() {
+    BetrachterTheme(dynamicColor = false) {
+        SettingsDialog(historyEnabled = true, hasHistory = true, onHistoryEnabledChange = {}, onClearHistory = {}, onDismiss = {})
+    }
 }

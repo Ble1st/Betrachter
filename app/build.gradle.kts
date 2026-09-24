@@ -63,11 +63,10 @@ android {
             optimization {
                 enable = true
             }
-            signingConfig = if (hasReleaseSigningSecrets) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // Kein stiller Rückfall auf den Debug-Schlüssel mehr: ein damit signiertes Release wäre
+            // entweder nicht als Update installierbar oder machte den Debug-Key zur App-Identität.
+            // Fehlende Secrets brechen deshalb jeden Release-Build ab (siehe taskGraph unten).
+            signingConfig = if (hasReleaseSigningSecrets) signingConfigs.getByName("release") else null
         }
     }
     compileOptions {
@@ -76,11 +75,25 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+// Nur Tasks, die ein Release-Paket erzeugen, brauchen die Signing-Secrets – Debug-Builds, Lint
+// und Unit-Tests (auch testReleaseUnitTest) laufen weiterhin ohne.
+val releasePackagingTask = Regex("^(assemble|bundle|package|sign|install).*Release.*")
+gradle.taskGraph.whenReady {
+    val wantsRelease = allTasks.any { it.project == project && releasePackagingTask.matches(it.name) }
+    if (wantsRelease && !hasReleaseSigningSecrets) {
+        throw GradleException(
+            "Release-Build ohne Signing-Secrets: BETRACHTER_KEYSTORE_PATH, BETRACHTER_KEYSTORE_PASSWORD, " +
+                "BETRACHTER_KEY_ALIAS und BETRACHTER_KEY_PASSWORD per Umgebungsvariable oder app/keystore.properties setzen."
+        )
     }
 }
 

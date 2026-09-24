@@ -8,6 +8,8 @@
     <string name="recent_permission_expired">Zugriff abgelaufen – bitte erneut auswählen</string>
     <string name="recent_open_file">Datei öffnen</string>
     <string name="recent_info">Info</string>
+    <string name="recent_remove">Aus dem Verlauf entfernen</string>
+    <string name="recent_open_action">Öffnen</string>
 
     <string name="viewer_error_open">Diese Datei konnte nicht geöffnet werden.</string>
     <string name="viewer_error_password">Passwortgeschützte PDFs lassen sich erst ab Android 15 öffnen.</string>
@@ -21,6 +23,14 @@
     <string name="viewer_page_error">Diese Seite konnte nicht angezeigt werden.</string>
     <string name="viewer_unsupported_scheme">Nicht unterstützte Quelle – nur Dateien aus anderen Apps können geöffnet werden.</string>
     <string name="viewer_back">Zurück</string>
+    <string name="viewer_dark_on">Seiten invertiert darstellen</string>
+    <string name="viewer_dark_off">Seiten normal darstellen</string>
+    <string name="viewer_page_description">Seite %1$d von %2$d</string>
+    <string name="viewer_page_counter_action">Seitenregler ein- oder ausblenden</string>
+    <string name="viewer_page_slider">Seite wählen</string>
+    <string name="viewer_action_next_page">Nächste Seite</string>
+    <string name="viewer_action_previous_page">Vorherige Seite</string>
+    <string name="viewer_action_toggle_immersive">Vollbild umschalten</string>
 
     <string name="info_title">Was diese App bewusst nicht kann</string>
     <string name="info_body">Betrachter zeigt PDF-Seiten nur als Bild an (Android-eigener PdfRenderer). Die Darstellung läuft in einem abgeschotteten Prozess ohne Rechte und ohne Zugriff auf deine Daten. Das schließt JavaScript, Formulare, eingebettete Dateien und automatische Links strukturell aus – nicht als Einstellung, sondern weil die verwendete Technik das gar nicht ausführen kann. Deshalb gibt es auch keine Textauswahl, Suche oder Formularausfüllung. Die App braucht keine Internet- oder Speicherberechtigung.</string>

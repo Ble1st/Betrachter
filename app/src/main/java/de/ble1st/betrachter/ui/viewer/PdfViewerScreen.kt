@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +28,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -62,6 +66,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -71,6 +81,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import de.ble1st.betrachter.R
 import de.ble1st.betrachter.pdf.PageSize
 import de.ble1st.betrachter.pdf.PdfMath
+import de.ble1st.betrachter.ui.theme.BetrachterTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -85,10 +96,12 @@ fun PdfViewerScreen(uri: Uri, onBack: () -> Unit) {
     val application = LocalContext.current.applicationContext as android.app.Application
     val viewModel: PdfViewerViewModel = viewModel(factory = PdfViewerViewModel.Factory(application, uri))
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var showInfo by remember { mutableStateOf(false) }
+    var showInfo by rememberSaveable { mutableStateOf(false) }
 
-    var isDarkMode by remember { mutableStateOf(false) }
-    var immersiveMode by remember { mutableStateOf(false) }
+    // Saveable: Drehen oder Fenstergröße ändern (Split-Screen, Foldable) soll Darstellung und
+    // Vollbild nicht zurücksetzen.
+    var isDarkMode by rememberSaveable { mutableStateOf(false) }
+    var immersiveMode by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -106,7 +119,11 @@ fun PdfViewerScreen(uri: Uri, onBack: () -> Unit) {
                     },
                     actions = {
                         IconButton(onClick = { isDarkMode = !isDarkMode }) {
-                            Text(if (isDarkMode) "☀️" else "🌙")
+                            // Icon statt Emoji: einheitlich getönt und mit Beschriftung für TalkBack.
+                            Icon(
+                                if (isDarkMode) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                contentDescription = stringResource(if (isDarkMode) R.string.viewer_dark_off else R.string.viewer_dark_on),
+                            )
                         }
                         IconButton(onClick = { showInfo = true }) {
                             Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.recent_info))
@@ -240,7 +257,20 @@ private fun PdfPages(
         renderZoom = quantizedZoom
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val nextPageLabel = stringResource(R.string.viewer_action_next_page)
+    val previousPageLabel = stringResource(R.string.viewer_action_previous_page)
+    val toggleImmersiveLabel = stringResource(R.string.viewer_action_toggle_immersive)
+    val counterActionLabel = stringResource(R.string.viewer_page_counter_action)
+    val sliderLabel = stringResource(R.string.viewer_page_slider)
+
+    // Auf breiten Fenstern (Tablet quer, Foldable offen) nicht auf volle Breite ziehen: eine
+    // Hochformatseite wäre sonst mehrere Bildschirmhöhen lang. Die Renderbreite richtet sich nach
+    // der begrenzten Spalte, damit nicht unnötig große Bitmaps entstehen.
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = MAX_PAGE_COLUMN_WIDTH),
+    ) {
         val density = LocalDensity.current
         val columnWidthPx = with(density) { maxWidth.roundToPx() }
         val targetWidthPx = PdfMath.zoomedTargetWidthPx(columnWidthPx, renderZoom)
@@ -268,16 +298,42 @@ private fun PdfPages(
                     translationX = offset.x,
                     translationY = offset.y,
                 )
-                .transformable(transformableState),
+                .transformable(transformableState)
+                // Tipp-/Doppeltipp-Gesten sind für TalkBack unsichtbar – Blättern und Vollbild daher
+                // zusätzlich als Bedienhilfen-Aktionen anbieten.
+                .semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction(nextPageLabel) {
+                            val next = listState.firstVisibleItemIndex + 1
+                            if (next < pageCount) coroutineScope.launch { listState.animateScrollToItem(next) }
+                            next < pageCount
+                        },
+                        CustomAccessibilityAction(previousPageLabel) {
+                            val previous = listState.firstVisibleItemIndex - 1
+                            if (previous >= 0) coroutineScope.launch { listState.animateScrollToItem(previous) }
+                            previous >= 0
+                        },
+                        CustomAccessibilityAction(toggleImmersiveLabel) {
+                            onToggleImmersive()
+                            true
+                        },
+                    )
+                },
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(8.dp),
         ) {
-            items(pageCount) { index ->
-                PdfPageItem(viewModel = viewModel, index = index, targetWidthPx = targetWidthPx, isDarkMode = isDarkMode)
+            items(count = pageCount, key = { it }) { index ->
+                PdfPageItem(
+                    viewModel = viewModel,
+                    index = index,
+                    pageCount = pageCount,
+                    targetWidthPx = targetWidthPx,
+                    isDarkMode = isDarkMode,
+                )
             }
         }
         
-        var showScrubber by remember { mutableStateOf(false) }
+        var showScrubber by rememberSaveable { mutableStateOf(false) }
         
         AnimatedVisibility(
             visible = !immersiveMode,
@@ -296,15 +352,18 @@ private fun PdfPages(
                                 coroutineScope.launch { listState.scrollToItem(it.roundToInt()) } 
                             },
                             valueRange = 0f..maxOf(0f, (pageCount - 1).toFloat()),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).width(200.dp)
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .width(200.dp)
+                                .semantics { contentDescription = sliderLabel }
                         )
                     }
                     Text(
                         text = "${listState.firstVisibleItemIndex + 1} / $pageCount",
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier
-                            .clickable { showScrubber = !showScrubber }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .clickable(onClickLabel = counterActionLabel, role = Role.Button) { showScrubber = !showScrubber }
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
             }
@@ -315,7 +374,7 @@ private fun PdfPages(
 private const val DEFAULT_ASPECT_RATIO = 1f / 1.4142f
 
 @Composable
-private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, targetWidthPx: Int, isDarkMode: Boolean) {
+private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, pageCount: Int, targetWidthPx: Int, isDarkMode: Boolean) {
     var size by remember(index) { mutableStateOf<PageSize?>(null) }
     var bitmap by remember(index) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(index) { mutableStateOf(false) }
@@ -365,7 +424,9 @@ private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, targetWidthPx
                 }
                 Image(
                     bitmap = currentBitmap.asImageBitmap(),
-                    contentDescription = null,
+                    // Die Seite ist nur ein Bild ohne Text (siehe Info-Dialog) – TalkBack kann
+                    // wenigstens die Position im Dokument ansagen.
+                    contentDescription = stringResource(R.string.viewer_page_description, index + 1, pageCount),
                     modifier = Modifier.fillMaxSize(),
                     colorFilter = filter
                 )
@@ -385,4 +446,22 @@ private fun InfoDialog(onDismiss: () -> Unit) {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.info_close)) }
         },
     )
+}
+
+private val MAX_PAGE_COLUMN_WIDTH = 900.dp
+
+@Preview(showBackground = true)
+@Composable
+private fun ErrorMessagePreview() {
+    BetrachterTheme(dynamicColor = false) {
+        ErrorMessage(kind = ViewerError.CRASHED, onRetry = {})
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun PasswordPromptPreview() {
+    BetrachterTheme(dynamicColor = false) {
+        PasswordPrompt(wrongPassword = true, onSubmit = {})
+    }
 }

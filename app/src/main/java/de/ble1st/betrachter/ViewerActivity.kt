@@ -12,7 +12,6 @@ import androidx.activity.enableEdgeToEdge
 import de.ble1st.betrachter.ui.theme.BetrachterTheme
 import de.ble1st.betrachter.ui.viewer.PdfViewerScreen
 
-import android.view.WindowManager
 
 /**
  * Zeigt genau ein Dokument. Per `documentLaunchMode="always"` (wie der GrapheneOS-PdfViewer)
@@ -23,7 +22,7 @@ import android.view.WindowManager
 class ViewerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        applySecureWindow()
         val uri = uriFromIntent(intent)
         if (uri == null) {
             finish()
