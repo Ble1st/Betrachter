@@ -41,4 +41,7 @@
     <string name="settings_history_summary">Zuletzt geöffnete Dateien auf der Startseite merken</string>
     <string name="settings_clear_history">Verlauf löschen</string>
     <string name="settings_close">Schließen</string>
+    <string name="lizenzen_title">Lizenzen</string>
+    <string name="lizenzen_eigene">Lizenz</string>
+    <string name="lizenzen_drittanbieter">Drittanbieter-Hinweise</string>
 </resources>
