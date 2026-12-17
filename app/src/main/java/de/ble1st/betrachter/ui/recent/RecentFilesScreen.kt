@@ -1,6 +1,7 @@
 package de.ble1st.betrachter.ui.recent
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -53,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.ble1st.betrachter.R
 import de.ble1st.betrachter.data.RecentFile
+import de.ble1st.betrachter.ui.settings.LizenzScreen
 import de.ble1st.betrachter.ui.theme.BetrachterTheme
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -66,6 +68,16 @@ fun RecentFilesScreen(onOpen: (Uri) -> Unit) {
     val historyEnabled by viewModel.historyEnabled.collectAsStateWithLifecycle()
     var showInfo by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showLizenzen by remember { mutableStateOf(false) }
+
+    // Lizenzbildschirm als eigener Vollbildschirm über der Startseite (die App nutzt
+    // keinen NavHost); System-Zurück schließt ihn.
+    if (showLizenzen) {
+        BackHandler { showLizenzen = false }
+        LizenzScreen(onBack = { showLizenzen = false })
+        return
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val permissionExpiredText = stringResource(R.string.recent_permission_expired)
@@ -142,6 +154,10 @@ fun RecentFilesScreen(onOpen: (Uri) -> Unit) {
                     hasHistory = recentFiles.isNotEmpty(),
                     onHistoryEnabledChange = viewModel::setHistoryEnabled,
                     onClearHistory = viewModel::clearHistory,
+                    onOpenLizenzen = {
+                        showSettings = false
+                        showLizenzen = true
+                    },
                     onDismiss = { showSettings = false },
                 )
             }
@@ -175,6 +191,7 @@ private fun SettingsDialog(
     hasHistory: Boolean,
     onHistoryEnabledChange: (Boolean) -> Unit,
     onClearHistory: () -> Unit,
+    onOpenLizenzen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -199,6 +216,9 @@ private fun SettingsDialog(
                 }
                 TextButton(onClick = onClearHistory, enabled = hasHistory) {
                     Text(stringResource(R.string.settings_clear_history))
+                }
+                TextButton(onClick = onOpenLizenzen) {
+                    Text(stringResource(R.string.lizenzen_title))
                 }
             }
         },
@@ -238,6 +258,6 @@ private fun RecentFileRowPreview() {
 @Composable
 private fun SettingsDialogPreview() {
     BetrachterTheme(dynamicColor = false) {
-        SettingsDialog(historyEnabled = true, hasHistory = true, onHistoryEnabledChange = {}, onClearHistory = {}, onDismiss = {})
+        SettingsDialog(historyEnabled = true, hasHistory = true, onHistoryEnabledChange = {}, onClearHistory = {}, onOpenLizenzen = {}, onDismiss = {})
     }
 }
