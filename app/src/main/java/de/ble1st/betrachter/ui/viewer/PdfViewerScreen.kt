@@ -82,6 +82,7 @@ import de.ble1st.betrachter.R
 import de.ble1st.betrachter.pdf.PageSize
 import de.ble1st.betrachter.pdf.PdfMath
 import de.ble1st.betrachter.ui.theme.BetrachterTheme
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -386,8 +387,11 @@ private fun PdfPageItem(viewModel: PdfViewerViewModel, index: Int, pageCount: In
             bitmap = viewModel.renderedPage(index, targetWidthPx)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: IOException) {
             android.util.Log.w("PdfViewerScreen", "Seite $index konnte nicht gerendert werden", e)
+            failed = true
+        } catch (e: IllegalArgumentException) {
+            android.util.Log.w("PdfViewerScreen", "Seitenmasse fuer $index sind unplausibel", e)
             failed = true
         }
     }

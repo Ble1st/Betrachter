@@ -66,6 +66,9 @@ class RemotePdfDocument private constructor(
         coroutineScope { renderPageBlocking(index, size, targetWidthPx) }
     }
 
+    // Throwable wird hier nur gefangen, um die Pipe-Leseseite abzubrechen, und danach unveraendert
+    // weitergereicht: auch Errors und Abbruchsignale muessen die Gegenstelle sauber loesen.
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun CoroutineScope.renderPageBlocking(index: Int, size: PageSize, targetWidthPx: Int): Bitmap {
         val (widthPx, heightPx) = PdfMath.renderSize(size.widthPt, size.heightPt, targetWidthPx)
         val byteCount = widthPx * heightPx * 4
@@ -166,6 +169,8 @@ class RemotePdfDocument private constructor(
          * @throws PdfRendererCrashedException wenn der Render-Prozess beim Öffnen stirbt
          * @throws PdfDocumentTooLargeException über [MAX_DOCUMENT_BYTES]
          */
+        // Wie in renderPageBlocking: Throwable nur zum Entbinden und Weiterwerfen.
+        @Suppress("TooGenericExceptionCaught")
         suspend fun open(
             context: Context,
             uri: Uri,

@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
 import android.util.LruCache
+import java.io.IOException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -103,8 +104,14 @@ class PdfViewerViewModel(application: Application, private val uri: Uri) : Andro
                 _state.value = PdfViewerState.Error(ViewerError.CRASHED)
             } catch (e: PdfDocumentTooLargeException) {
                 _state.value = PdfViewerState.Error(ViewerError.TOO_LARGE)
-            } catch (e: Exception) {
+            } catch (e: IOException) {
                 Log.w(TAG, "PDF konnte nicht geöffnet werden", e)
+                _state.value = PdfViewerState.Error(ViewerError.OPEN)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Kein Zugriff auf die gewählte Datei", e)
+                _state.value = PdfViewerState.Error(ViewerError.OPEN)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "Datei ist kein lesbares PDF", e)
                 _state.value = PdfViewerState.Error(ViewerError.OPEN)
             }
         }

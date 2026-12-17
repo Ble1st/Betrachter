@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Collections
 
@@ -64,8 +65,18 @@ class PdfRenderService : Service() {
             pfd.close()
             reply.writeInt(RenderProtocol.STATUS_PASSWORD_REQUIRED)
             return
-        } catch (e: Exception) {
-            Log.w(TAG, "PDF konnte nicht geladen werden", e)
+        } catch (e: IOException) {
+            Log.w(TAG, "PDF konnte nicht gelesen werden", e)
+            pfd.close()
+            reply.writeInt(RenderProtocol.STATUS_INVALID)
+            return
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "PDF-Daten sind unbrauchbar", e)
+            pfd.close()
+            reply.writeInt(RenderProtocol.STATUS_INVALID)
+            return
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "PDF-Renderer nicht nutzbar", e)
             pfd.close()
             reply.writeInt(RenderProtocol.STATUS_INVALID)
             return
