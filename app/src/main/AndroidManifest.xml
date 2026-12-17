@@ -19,6 +19,7 @@
         android:gwpAsanMode="always"
         android:supportsRtl="true"
         android:theme="@style/Theme.Betrachter"
+        android:usesCleartextTraffic="false"
         tools:targetApi="31">
 
         <activity
